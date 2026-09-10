@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jsrecon-offline"
+version = "0.1.0"
+description = "JavaScript discovery, endpoint analysis, and redacted secret detection"
+requires-python = ">=3.12"
+dependencies = ["tree-sitter>=0.25,<0.27", "tree-sitter-javascript>=0.25,<0.26", "httpx[http2,brotli,zstd]>=0.28,<0.29", "playwright>=1.48,<2"]
+
+[project.scripts]
+jsrecon = "jsrecon.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["jsrecon*"]
