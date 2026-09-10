@@ -2,6 +2,8 @@
 
 JSRecon은 웹 애플리케이션이 브라우저에 전달하는 JavaScript를 수집하고, 그 안의 엔드포인트와 민감정보 노출 가능성을 점검하는 Python 도구입니다.
 
+Developed by **naroSEC**.
+
 초기 HTML에 연결된 번들뿐 아니라 동적 import, 프레임워크 manifest, 브라우저 실행 중 로드되는 청크와 Source Map까지 하나의 corpus로 정리합니다. 수집 결과는 로컬에 보존되며 엔드포인트 분석과 민감정보 검사는 네트워크 요청 없이 반복해서 실행할 수 있습니다.
 
 ## 주요 기능
@@ -13,6 +15,7 @@ JSRecon은 웹 애플리케이션이 브라우저에 전달하는 JavaScript를 
 - `sourceMappingURL` 기반 외부·인라인 Source Map 수집
 - `fetch`, Axios, XHR, GraphQL, WebSocket, SSE, form action 등의 엔드포인트 추출
 - Access Key, Token, JWT, 개인 키, 하드코딩 자격 증명 후보 탐지
+- 이메일 주소와 국내 휴대전화·국제 E.164 연락처 탐지
 - URL·콘텐츠 해시 기반 중복 제거와 발견 경로 기록
 - 도메인 포커스, 요청 시간 제한, 자산·경로 수 제한
 
@@ -164,8 +167,10 @@ Secret Analyzer는 수집된 JavaScript, HTML과 Source Map의 내장 원본을 
 - URL에 포함된 사용자명과 비밀번호
 - Cloud connection string의 `AccountKey`
 - `apiKey`, `accessToken`, `clientSecret`, `password` 문맥의 문자열
+- 이메일 주소
+- `010`·`+82 10` 형식의 국내 휴대전화와 국제 E.164 연락처
 
-결과 파일에는 탐지된 값을 그대로 기록하지 않습니다. 실제 값 대신 `[REDACTED:길이]`와 파일 URL, 줄·열, 값이 가려진 주변 문맥을 제공합니다.
+결과에는 탐지된 원본 값과 주변 문맥을 함께 기록합니다. `value`, 파일 URL, 줄·열과 `snippet`을 확인해 실제 민감정보인지 직접 판단할 수 있습니다.
 
 ```powershell
 python .\jsrecon.py secrets workspace\example --format json

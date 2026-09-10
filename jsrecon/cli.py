@@ -2,11 +2,26 @@ import argparse
 import asyncio
 import json
 from pathlib import Path
+import sys
 
 from .benchmark import benchmark
 from .models import resolve
 from .orchestrator import collect
 from .progress import ConsoleProgress
+
+
+BANNER = r"""
+     _ ____  ____
+    | / ___||  _ \ ___  ___ ___  _ __
+ _  | \___ \| |_) / _ \/ __/ _ \| '_ \
+| |_| |___) |  _ <  __/ (_| (_) | | | |
+ \___/|____/|_| \_\___|\___\___/|_| |_|
+                     by naroSEC
+"""
+
+
+def print_banner(stream=None):
+    print(BANNER, file=stream or sys.stderr)
 
 
 def main():
@@ -59,6 +74,8 @@ def main():
     secret.add_argument("--kind", action="append", help="Only output selected finding kinds; may be repeated")
     secret.add_argument("--min-severity", choices=["low", "medium", "high", "critical"], default="low")
     args = parser.parse_args()
+    if not getattr(args, "quiet", False):
+        print_banner()
     progress = ConsoleProgress(enabled=args.command in {"collect", "endpoints", "secrets"} and not getattr(args, "quiet", False))
     try:
         if args.command == "collect":
@@ -112,7 +129,7 @@ def main():
             if args.format == "text":
                 rendered = "\n".join(
                     f'{item["id"]} [{item["severity"].upper()}] {item["kind"]} '
-                    f'{item["evidence"][0]["source"]}:{item["evidence"][0]["line"]} {item["redacted"]}'
+                    f'{item["evidence"][0]["source"]}:{item["evidence"][0]["line"]} {item["value"]}'
                     for item in secrets)
             else:
                 rendered = json.dumps(secrets, ensure_ascii=False, indent=2)

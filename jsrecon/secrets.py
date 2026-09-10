@@ -1,4 +1,4 @@
-"""Redacted secret detection over an existing JSRecon workspace."""
+"""Secret and contact detection over an existing JSRecon workspace."""
 from collections import Counter
 import base64
 import json
@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 
 
-ANALYZER_VERSION = 1
+ANALYZER_VERSION = 2
 SEVERITY_ORDER = {"low": 0, "medium": 1, "high": 2, "critical": 3}
 KNOWN_PATTERNS = (
     ("aws-access-key-id", "high", "high", re.compile(r"(?<![A-Z0-9])(?:AKIA|ASIA|AIDA|AROA|AIPA|ANPA|ANVA|ASCA)[A-Z0-9]{16}(?![A-Z0-9])")),
@@ -31,6 +31,9 @@ GENERIC_RE = re.compile(
 AUTH_RE = re.compile(r"(?i)authorization[\s\"']*[:=]\s*[\"'`](?:bearer|basic)\s+(?P<value>[A-Za-z0-9._~+\-/=]{8,4096})[\"'`]")
 URL_CREDENTIAL_RE = re.compile(r"https?://(?P<value>[^\s/'\"<>:@]{1,128}:[^\s/'\"<>@]{1,256})@", re.I)
 ACCOUNT_KEY_RE = re.compile(r"(?i)AccountKey=(?P<value>[A-Za-z0-9+/]{20,}={0,2})")
+EMAIL_RE = re.compile(r"(?<![A-Za-z0-9.!#$%&'*+/=?^_`{|}~-])(?P<value>[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+)(?![A-Za-z0-9-])")
+KOREAN_MOBILE_RE = re.compile(r"(?<!\d)(?P<value>(?:\+82[-.\s]?10|010)[-.\s]?\d{3,4}[-.\s]?\d{4})(?!\d)")
+E164_PHONE_RE = re.compile(r"(?<![\d+])(?P<value>\+[1-9](?:[-.\s]?\d){7,14})(?!\d)")
 PLACEHOLDER_RE = re.compile(r"(?i)(?:example|sample|dummy|fake|changeme|replace[_-]?me|your[_-]?|"
                             r"insert[_-]?|placeholder|xxxx|todo|undefined|null|process\.env|import\.meta\.env|\$\{|<[^>]+>|"
                             r"same-origin|use-credentials|anonymous|\.concat\(|=>|\bfunction\b)")
@@ -72,36 +75,22 @@ def _line(text, start, end):
     return line, column, prefix + text[excerpt_start:excerpt_end].strip() + suffix
 
 
-def _sanitize_snippet(snippet):
-    for _, _, _, pattern in KNOWN_PATTERNS:
-        snippet = pattern.sub(lambda match: f"[REDACTED:{len(match.group(0))}]", snippet)
-    snippet = PRIVATE_KEY_RE.sub("[REDACTED:PRIVATE-KEY]", snippet)
-    snippet = JWT_RE.sub(lambda match: f"[REDACTED:{len(match.group(1))}]", snippet)
-    for pattern in (AUTH_RE, URL_CREDENTIAL_RE, ACCOUNT_KEY_RE, GENERIC_RE):
-        def redact(match):
-            value = match.group("value")
-            return match.group(0).replace(value, f"[REDACTED:{len(value)}]")
-        snippet = pattern.sub(redact, snippet)
-    return snippet
-
-
 class Findings:
     def __init__(self):
         self.items = {}
 
-    def add(self, kind, value, severity, confidence, source, role, text, start, end, rule, name=None):
-        if not value or _placeholder(value):
+    def add(self, kind, value, severity, confidence, source, role, text, start, end, rule,
+            name=None, filter_placeholder=True):
+        if not value or filter_placeholder and _placeholder(value):
             return
         line, column, snippet = _line(text, start, end)
-        snippet = snippet.replace(value, f"[REDACTED:{len(value)}]")
-        snippet = _sanitize_snippet(snippet)
         if len(snippet) > 240:
             snippet = snippet[:237] + "..."
         evidence = {"source": source, "role": role, "line": line, "column": column,
                     "rule": rule, "snippet": snippet}
         key = (kind, value)
         item = self.items.setdefault(key, {"kind": kind, "severity": severity, "confidence": confidence,
-                                           "redacted": f"[REDACTED:{len(value)}]", "length": len(value),
+                                           "value": value, "length": len(value),
                                            "entropy": round(_entropy(value), 2), "identifier": name,
                                            "evidence": []})
         if evidence not in item["evidence"]:
@@ -142,6 +131,21 @@ def scan_text(text, source, role, findings):
             findings.add(kind, value, severity, "high", source, role, text,
                          match.start("value"), match.end("value"), rule)
             occupied.append((match.start("value"), match.end("value")))
+    contact_spans = []
+    for match in EMAIL_RE.finditer(text):
+        value = match.group("value")
+        findings.add("email-address", value, "low", "high", source, role, text,
+                     match.start("value"), match.end("value"), "email-address", filter_placeholder=False)
+    for pattern, rule in ((KOREAN_MOBILE_RE, "korean-mobile-number"),
+                          (E164_PHONE_RE, "e164-phone-number")):
+        for match in pattern.finditer(text):
+            span = (match.start("value"), match.end("value"))
+            if any(start <= span[0] and span[1] <= end for start, end in contact_spans):
+                continue
+            value = match.group("value")
+            findings.add("phone-number", value, "low", "high", source, role, text,
+                         span[0], span[1], rule, filter_placeholder=False)
+            contact_spans.append(span)
     for match in GENERIC_RE.finditer(text):
         value, name = match.group("value"), match.group("name")
         if any(start <= match.start("value") < end for start, end in occupied):
