@@ -2,10 +2,9 @@ import asyncio
 import json
 import re
 import time
-from urllib.parse import urlsplit
-
 from playwright.async_api import async_playwright
 
+from .cookies import CookieStore
 from .local_scope import http_url
 from .models import Capture
 
@@ -28,13 +27,14 @@ OBSERVER = """() => {
 
 
 class LocalBrowser:
-    def __init__(self, target, timeout, settle_ms, accept, allow=None):
+    def __init__(self, target, timeout, settle_ms, accept, allow=None, cookies=None):
         self.target, self.timeout, self.settle_ms, self.accept = target, timeout, settle_ms, accept
         self.events, self.resources, self.errors = [], [], []
         self.requests, self.websockets = [], []
         self.pending = set()
         self.initiators = {}
         self.cookie_snapshot = []
+        self.cookie_store = cookies if cookies is not None else CookieStore(target)
         self.allow = allow or http_url
 
     async def __aenter__(self):
@@ -44,6 +44,7 @@ class LocalBrowser:
             # Service workers are blocked so that they cannot bypass request routing.
             # Their source dependencies are still fetched through the static collector.
             self.context = await self.browser.new_context(service_workers="block")
+            await self._sync_browser_cookies()
             await self.context.route("**/*", self.guard)
             await self.context.route_web_socket("**/*", lambda ws: ws.close())
             await self.context.add_init_script("(" + OBSERVER + ")()")
@@ -147,21 +148,20 @@ class LocalBrowser:
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
 
+    async def _sync_browser_cookies(self):
+        # HTTP requests may have received Set-Cookie since the previous visit.
+        await self.context.clear_cookies()
+        cookies = self.cookie_store.playwright_cookies()
+        if cookies:
+            await self.context.add_cookies(cookies)
+
     async def cookies(self, url):
-        """Select cookies from the last browser snapshot without driver IPC."""
-        parsed = urlsplit(url)
-        host, path = (parsed.hostname or "").lower(), parsed.path or "/"
-        selected = []
-        for cookie in self.cookie_snapshot:
-            domain = cookie.get("domain", "").lstrip(".").lower()
-            domain_match = host == domain or cookie.get("domain", "").startswith(".") and host.endswith("." + domain)
-            cookie_path = cookie.get("path") or "/"
-            if domain_match and path.startswith(cookie_path) and (not cookie.get("secure") or parsed.scheme == "https"):
-                selected.append(cookie)
-        return selected
+        """Return cookies applicable to a URL from the shared session."""
+        return [cookie.__dict__.copy() for cookie in self.cookie_store.for_url(url)]
 
     async def visit(self, url):
         try:
+            await self._sync_browser_cookies()
             await self.page.goto(url, wait_until="domcontentloaded", timeout=self.timeout * 1000)
             try:
                 await self.page.wait_for_load_state("load", timeout=min(self.timeout * 1000, 5000))
@@ -182,7 +182,6 @@ class LocalBrowser:
                 quiet = quiet + 1 if count == previous and not self.pending else 0
                 previous = count
             await self.drain(timeout=self.timeout)
-            self.cookie_snapshot = await self.context.cookies()
             html = await self.page.content()
             resources = await self.page.evaluate("performance.getEntriesByType('resource').map(r=>({url:r.name,initiatorType:r.initiatorType}))")
             mutations = await self.page.evaluate("window.__jsreconMutations || []")
@@ -191,6 +190,12 @@ class LocalBrowser:
         except Exception as exc:
             self.errors.append({"url": url, "error": str(exc)})
             return url, "", [], []
+        finally:
+            try:
+                self.cookie_snapshot = await self.context.cookies()
+                self.cookie_store.replace_from_browser(self.cookie_snapshot)
+            except Exception as exc:
+                self.errors.append({"url": url, "error": f"cookie sync failed: {exc}"})
 
     async def __aexit__(self, *args):
         await self.drain()

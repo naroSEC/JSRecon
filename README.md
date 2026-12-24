@@ -66,6 +66,44 @@ python .\jsrecon.py secrets workspace\example --format text
 
 각 분석 결과는 workspace의 `metadata` 디렉터리에 캐시됩니다. 같은 corpus를 다시 분석하면 기존 결과를 사용하며, `--force`를 지정하면 처음부터 다시 검사합니다.
 
+## 인증 쿠키로 수집
+
+로그인이 필요한 페이지를 수집할 때 `collect`에 쿠키를 전달할 수 있습니다. 간단한 쿠키는 `--cookie NAME=VALUE`를 쿠키마다 한 번씩 지정합니다. 이 방식의 쿠키는 대상 URL의 호스트와 `/` 경로에만 적용되며, HTTPS 대상에서는 Secure로 설정됩니다.
+
+```powershell
+python .\jsrecon.py collect https://app.example.com/ `
+  --cookie "session=REPLACE_WITH_SESSION_VALUE" `
+  --cookie "locale=ko-KR" `
+  --output workspace\auth-cli
+```
+
+도메인, 경로, Secure 및 만료 정보를 유지하려면 `--cookies-file`에 JSON 파일을 지정합니다. Playwright의 `storage_state` 파일처럼 `cookies` 배열이 있는 객체 또는 쿠키 배열 자체를 사용할 수 있습니다. 저장 상태의 `origins`와 localStorage 값은 적용하지 않습니다.
+
+```json
+{
+  "cookies": [
+    {
+      "name": "session",
+      "value": "REPLACE_WITH_SESSION_VALUE",
+      "domain": "app.example.com",
+      "path": "/",
+      "secure": true,
+      "httpOnly": true
+    }
+  ]
+}
+```
+
+```powershell
+python .\jsrecon.py collect https://app.example.com/ `
+  --cookies-file C:\private\jsrecon-cookies.json `
+  --output workspace\auth-file
+```
+
+쿠키 파일과 `--cookie`를 함께 지정하면 파일을 먼저 읽고, 이름과 적용 범위가 같은 쿠키는 명령줄 값으로 교체합니다. 쿠키는 첫 HTTP 요청과 첫 Chromium 방문부터 적용되며 `--no-browser` 수집에도 사용할 수 있습니다. 리다이렉트와 외부 자산 요청에는 각 쿠키의 도메인·경로·Secure 조건을 적용합니다. `--offline`에서는 쿠키 옵션을 사용할 수 없습니다.
+
+입력 쿠키 값은 workspace의 요청 기록에 저장하지 않습니다. 쿠키 파일은 저장소 밖에 보관하세요. 명령줄에 값을 직접 입력하면 셸 기록과 실행 중인 프로세스 인자에 남을 수 있습니다.
+
 ## 수집 범위 설정
 
 기본값은 문서에서 확인된 외부 CDN과 다른 origin의 JavaScript도 수집합니다. 대상 도메인과 그 하위 도메인으로 범위를 제한하려면 `--focus`를 사용합니다.
@@ -95,6 +133,8 @@ python .\jsrecon.py collect https://shop.example.com/ `
 --max-routes COUNT           방문할 경로의 최대 개수
 --max-assets COUNT           수집 후보 JavaScript의 최대 개수
 --settle-ms MILLISECONDS     브라우저 관측 안정화 간격
+--cookie NAME=VALUE          대상 호스트에 보낼 쿠키; 반복 가능
+--cookies-file PATH          쿠키 JSON 파일
 --no-browser                 Chromium 관측 비활성화
 --no-source-maps             Source Map 수집 비활성화
 --quiet                      진행률 출력 비활성화

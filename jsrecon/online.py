@@ -11,6 +11,7 @@ from xml.etree import ElementTree
 
 from .html import Document, ImportMap
 from .javascript import validate
+from .cookies import CookieStore
 from .local_browser import LocalBrowser
 from .local_http import LocalHTTP
 from .local_scope import http_url, in_focus, normalize_focus
@@ -54,7 +55,7 @@ def _fallback_analysis(body):
 class Online(Engine):
     def __init__(self, target, output, timeout=15, retries=2, max_routes=20, max_assets=500, settle_ms=750,
                  browser=True, captures=None, framework_plugins=True, static_ast=True, route_navigation=True,
-                 progress=None, focus=None, source_maps=True, analysis_timeout=30):
+                 progress=None, focus=None, source_maps=True, analysis_timeout=30, cookie_store=None):
         if not http_url(target):
             raise ValueError("Online collection requires an absolute HTTP(S) URL")
         super().__init__([], target, Path(output), progress=progress)
@@ -82,6 +83,7 @@ class Online(Engine):
         self.allow = lambda url: in_focus(url, self.focus)
         self.source_maps_enabled = source_maps
         self.analysis_timeout = analysis_timeout
+        self.cookie_store = cookie_store if cookie_store is not None else CookieStore(target)
         self.sourcemaps = SourceMaps(self.output, self.allow, progress)
 
     def _start_analysis_pool(self):
@@ -261,7 +263,7 @@ class Online(Engine):
                 self.states[url] = "COLLECTED" if success else "INVALID_CONTENT" if any(c.body is not None and 200 <= c.status < 300 for c in captures) else "FAILED"
 
     async def run_online(self):
-        http = LocalHTTP(self.timeout, self.retries, allow=self.allow)
+        http = LocalHTTP(self.timeout, self.retries, allow=self.allow, cookies=self.cookie_store)
         browser = None
         self.report("starting", routes=0, assets=0, queued=1, force=True)
         if self.browser_enabled:
@@ -279,8 +281,8 @@ class Online(Engine):
             await self.route_metadata(http)
             if self.browser_enabled:
                 self.report("browser-start", routes=0, assets=len(self.assets), queued=len(self.route_queue), force=True)
-                browser = await LocalBrowser(self.target, self.timeout, self.settle_ms, self.accept, self.allow).__aenter__()
-                http.cookie_provider = browser.cookies
+                browser = await LocalBrowser(self.target, self.timeout, self.settle_ms, self.accept,
+                                             self.allow, cookies=self.cookie_store).__aenter__()
             while self.route_queue and len(self.route_reports) < self.max_routes:
                 url = self.route_queue.popleft()
                 self.report("route", routes=f"{len(self.route_reports) + 1}/{self.max_routes}",

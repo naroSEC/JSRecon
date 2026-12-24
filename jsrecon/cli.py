@@ -31,6 +31,10 @@ def main():
     audit.add_argument("target", help="HTTP(S) target URL online; report label offline")
     audit.add_argument("--har", type=Path, action="append", default=[])
     audit.add_argument("--manifest", type=Path)
+    audit.add_argument("--cookie", action="append", default=[], metavar="NAME=VALUE",
+                       help="Target-host cookie for online collection; may be repeated")
+    audit.add_argument("--cookies-file", type=Path, metavar="PATH",
+                       help="JSON cookie list or Playwright storage-state file for online collection")
     audit.add_argument("--output", type=Path, default=Path("workspace/local-run"))
     audit.add_argument("--offline", action="store_true")
     audit.add_argument("--no-browser", action="store_true", help="Static-only diagnostic run")
@@ -85,18 +89,23 @@ def main():
             if args.offline:
                 if not args.har and not args.manifest:
                     parser.error("Offline mode requires --har or --manifest")
+                if args.cookie or args.cookies_file:
+                    parser.error("--cookie and --cookies-file require online collection")
                 result = collect(args.har, args.manifest, target, args.output, progress=progress,
                                  source_maps=not args.no_source_maps)
             else:
+                from .cookies import CookieStore
                 from .online import Online
                 from .har import read_inputs
+                cookie_store = CookieStore.from_inputs(target, args.cookie, args.cookies_file)
                 result = asyncio.run(Online(target, args.output, args.timeout, args.retries,
                                             args.max_routes, args.max_assets, args.settle_ms, not args.no_browser,
                                             read_inputs(args.har, args.manifest), not args.no_framework_plugins,
                                             not args.no_static_ast, not args.no_route_navigation,
                                             progress=progress, focus=args.focus,
                                             source_maps=not args.no_source_maps,
-                                            analysis_timeout=args.analysis_timeout).run_online())
+                                            analysis_timeout=args.analysis_timeout,
+                                            cookie_store=cookie_store).run_online())
         elif args.command == "export-assets":
             assets = json.loads((args.workspace / "metadata/assets.json").read_text(encoding="utf-8"))
             urls = sorted({a["url"] for a in assets if a["variants"]})

@@ -7,13 +7,13 @@ from .models import Capture, resolve
 
 
 class LocalHTTP:
-    def __init__(self, timeout=15, retries=2, max_bytes=20_000_000, allow=None):
+    def __init__(self, timeout=15, retries=2, max_bytes=20_000_000, allow=None, cookies=None):
         self.timeout = timeout
         self.retries = retries
         self.max_bytes = max_bytes
         self.allow = allow or http_url
         self.events = []
-        self.cookie_provider = None
+        self.cookies = cookies
         self.client = httpx.AsyncClient(timeout=timeout, http2=True, trust_env=False,
                                        headers={"User-Agent": "JSRecon/0.1"}, follow_redirects=False)
 
@@ -32,12 +32,17 @@ class LocalHTTP:
             for attempt in range(self.retries + 1):
                 try:
                     request_headers = {}
-                    if self.cookie_provider:
-                        cookies = await self.cookie_provider(current)
-                        if cookies:
-                            request_headers["Cookie"] = "; ".join(f"{c['name']}={c['value']}" for c in cookies)
+                    if self.cookies is not None:
+                        # The shared store is authoritative; HTTPX must not send
+                        # a second, independently scoped cookie jar.
+                        self.client.cookies.clear()
+                        cookie_header = self.cookies.header(current)
+                        if cookie_header:
+                            request_headers["Cookie"] = cookie_header
                     async with asyncio.timeout(self.timeout):
                         async with self.client.stream("GET", pinned_url(current), headers=request_headers) as response:
+                            if self.cookies is not None:
+                                self.cookies.update_from_http(response, current)
                             body = bytearray()
                             async for chunk in response.aiter_bytes():
                                 body.extend(chunk)
@@ -48,7 +53,8 @@ class LocalHTTP:
                                               response.status_code, redirect=location, source="http")
                             self.events.append({"url": current, "method": "GET", "status": response.status_code,
                                                 "attempt": attempt + 1, "redirect": location,
-                                                "headers": {k: v for k, v in response.headers.items() if k.lower() != "set-cookie"}})
+                                                "headers": {k: v for k, v in response.headers.items()
+                                                            if k.lower() not in {"set-cookie", "set-cookie2"}}})
                     if response.status_code >= 500 and attempt < self.retries:
                         await asyncio.sleep(.1 * (attempt + 1))
                         continue
