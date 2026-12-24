@@ -31,10 +31,10 @@ def main():
     audit.add_argument("target", help="HTTP(S) target URL online; report label offline")
     audit.add_argument("--har", type=Path, action="append", default=[])
     audit.add_argument("--manifest", type=Path)
-    audit.add_argument("--cookie", action="append", default=[], metavar="NAME=VALUE",
-                       help="Target-host cookie for online collection; may be repeated")
+    audit.add_argument("--cookie", action="append", default=[], metavar="COOKIE_HEADER",
+                       help="Full Cookie header for online collection (name=value; name2=value2)")
     audit.add_argument("--cookies-file", type=Path, metavar="PATH",
-                       help="JSON cookie list or Playwright storage-state file for online collection")
+                       help="Cookie-Editor/Playwright JSON or Cookie header text file")
     audit.add_argument("--output", type=Path, default=Path("workspace/local-run"))
     audit.add_argument("--offline", action="store_true")
     audit.add_argument("--no-browser", action="store_true", help="Static-only diagnostic run")

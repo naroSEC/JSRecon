@@ -68,37 +68,53 @@ python .\jsrecon.py secrets workspace\example --format text
 
 ## 인증 쿠키로 수집
 
-로그인이 필요한 페이지를 수집할 때 `collect`에 쿠키를 전달할 수 있습니다. 간단한 쿠키는 `--cookie NAME=VALUE`를 쿠키마다 한 번씩 지정합니다. 이 방식의 쿠키는 대상 URL의 호스트와 `/` 경로에만 적용되며, HTTPS 대상에서는 Secure로 설정됩니다.
+Burp Suite에서 요청의 `Cookie:` 헤더 한 줄을 복사해 `--cookie`에 한 번에 전달할 수 있습니다. `Cookie:` 접두사는 생략해도 됩니다. 세미콜론으로 구분된 쿠키가 모두 적용됩니다.
 
 ```powershell
 python .\jsrecon.py collect https://app.example.com/ `
-  --cookie "session=REPLACE_WITH_SESSION_VALUE" `
-  --cookie "locale=ko-KR" `
-  --output workspace\auth-cli
+  --cookie 'Cookie: session=REPLACE_WITH_SESSION_VALUE; locale=ko-KR' `
+  --output workspace\auth-header
 ```
 
-도메인, 경로, Secure 및 만료 정보를 유지하려면 `--cookies-file`에 JSON 파일을 지정합니다. Playwright의 `storage_state` 파일처럼 `cookies` 배열이 있는 객체 또는 쿠키 배열 자체를 사용할 수 있습니다. 저장 상태의 `origins`와 localStorage 값은 적용하지 않습니다.
+헤더 값 전체를 텍스트 파일로 저장했다면 같은 내용을 `--cookies-file`로 읽을 수 있습니다. 파일에는 `Cookie:` 접두사가 있는 한 줄이나 `session=...; locale=...` 값만 넣으면 됩니다.
+
+```text
+Cookie: session=REPLACE_WITH_SESSION_VALUE; locale=ko-KR
+```
+
+```powershell
+python .\jsrecon.py collect https://app.example.com/ `
+  --cookies-file C:\private\jsrecon-cookies.txt `
+  --output workspace\auth-text
+```
+
+Cookie-Editor의 JSON 내보내기 파일도 변환 없이 `--cookies-file`에 전달할 수 있습니다. 다음은 형식 예시이며, 실제 내보내기 파일에서는 쿠키별 `domain`, `path`, `hostOnly`, `secure`, `session`, `expirationDate`를 읽습니다.
 
 ```json
-{
-  "cookies": [
-    {
-      "name": "session",
-      "value": "REPLACE_WITH_SESSION_VALUE",
-      "domain": "app.example.com",
-      "path": "/",
-      "secure": true,
-      "httpOnly": true
-    }
-  ]
-}
+[
+  {
+    "domain": "app.example.com",
+    "expirationDate": 1893456000,
+    "hostOnly": true,
+    "httpOnly": true,
+    "name": "session",
+    "path": "/",
+    "sameSite": "lax",
+    "secure": true,
+    "session": false,
+    "storeId": "0",
+    "value": "REPLACE_WITH_SESSION_VALUE"
+  }
+]
 ```
 
 ```powershell
 python .\jsrecon.py collect https://app.example.com/ `
-  --cookies-file C:\private\jsrecon-cookies.json `
-  --output workspace\auth-file
+  --cookies-file C:\private\cookie-editor-export.json `
+  --output workspace\auth-json
 ```
+
+기존 Playwright `storage_state`의 `cookies` 배열과 JSON 쿠키 배열도 계속 사용할 수 있습니다. `origins`와 localStorage 값은 적용하지 않습니다. 텍스트 헤더와 `--cookie`로 입력한 쿠키는 대상 URL의 호스트와 `/` 경로에만 적용되며, HTTPS 대상에서는 Secure로 설정됩니다.
 
 쿠키 파일과 `--cookie`를 함께 지정하면 파일을 먼저 읽고, 이름과 적용 범위가 같은 쿠키는 명령줄 값으로 교체합니다. 쿠키는 첫 HTTP 요청과 첫 Chromium 방문부터 적용되며 `--no-browser` 수집에도 사용할 수 있습니다. 리다이렉트와 외부 자산 요청에는 각 쿠키의 도메인·경로·Secure 조건을 적용합니다. `--offline`에서는 쿠키 옵션을 사용할 수 없습니다.
 
@@ -133,8 +149,8 @@ python .\jsrecon.py collect https://shop.example.com/ `
 --max-routes COUNT           방문할 경로의 최대 개수
 --max-assets COUNT           수집 후보 JavaScript의 최대 개수
 --settle-ms MILLISECONDS     브라우저 관측 안정화 간격
---cookie NAME=VALUE          대상 호스트에 보낼 쿠키; 반복 가능
---cookies-file PATH          쿠키 JSON 파일
+--cookie COOKIE_HEADER        전체 Cookie 헤더 또는 세미콜론으로 구분된 값
+--cookies-file PATH          Cookie-Editor JSON, Playwright JSON 또는 헤더 텍스트 파일
 --no-browser                 Chromium 관측 비활성화
 --no-source-maps             Source Map 수집 비활성화
 --quiet                      진행률 출력 비활성화

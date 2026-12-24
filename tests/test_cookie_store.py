@@ -50,3 +50,28 @@ def test_url_form_cookie_uses_the_url_directory(tmp_path):
     cookies = CookieStore.from_inputs("https://example.com/", file=cookie_file)
     assert cookies.header("https://example.com/private/next") == "session=private"
     assert cookies.header("https://example.com/public") == ""
+
+
+def test_cookie_editor_json_preserves_scope_session_and_same_site(tmp_path):
+    cookie_file = tmp_path / "cookie-editor.json"
+    cookie_file.write_text(json.dumps([
+        {"domain": "example.com", "expirationDate": 1893456000, "hostOnly": False,
+         "httpOnly": True, "name": "domain_cookie", "path": "/", "sameSite": "no_restriction",
+         "secure": True, "session": False, "storeId": "0", "value": "domain-value"},
+        {"domain": "app.example.com", "expirationDate": 1000, "hostOnly": True,
+         "httpOnly": False, "name": "host_cookie", "path": "/", "sameSite": "unspecified",
+         "secure": False, "session": True, "storeId": "0", "value": "host-value"},
+        {"domain": "app.example.com", "expirationDate": 1000, "hostOnly": True,
+         "httpOnly": False, "name": "expired_cookie", "path": "/", "sameSite": "lax",
+         "secure": False, "session": False, "value": "expired-value"},
+    ]), encoding="utf-8")
+
+    cookies = CookieStore.from_inputs("https://app.example.com/", file=cookie_file)
+    assert "domain_cookie=domain-value" in cookies.header("https://api.example.com/")
+    assert "host_cookie=host-value" not in cookies.header("https://api.example.com/")
+    assert "host_cookie=host-value" in cookies.header("https://app.example.com/")
+    assert "expired_cookie" not in cookies.header("https://app.example.com/")
+    browser = {item["name"]: item for item in cookies.playwright_cookies()}
+    assert browser["domain_cookie"]["sameSite"] == "None"
+    assert "sameSite" not in browser["host_cookie"]
+    assert "expires" not in browser["host_cookie"]

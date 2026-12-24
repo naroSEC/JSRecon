@@ -17,7 +17,8 @@ import tldextract
 
 COOKIE_NAME = re.compile(r"[!#$%&'*+.^_\x60|~0-9A-Za-z-]+\Z")
 DNS_NAME = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
-SAME_SITE = {"strict": "Strict", "lax": "Lax", "none": "None"}
+SAME_SITE = {"strict": "Strict", "lax": "Lax", "none": "None",
+             "no_restriction": "None", "unspecified": None}
 # Use the bundled list so cookie validation never makes a network request.
 SUFFIXES = tldextract.TLDExtract(cache_dir=None, suffix_list_urls=(),
                                  include_psl_private_domains=True)
@@ -67,6 +68,28 @@ def _url_cookie_path(request_path):
     return request_path.rsplit("/", 1)[0] + "/" if "/" in request_path[1:] else "/"
 
 
+def _header_pairs(raw):
+    """Read one Cookie header value, optionally including the Cookie: label."""
+    if not isinstance(raw, str):
+        raise ValueError("Cookie header must be text")
+    line = raw.strip()
+    if line[:7].lower() == "cookie:":
+        line = line[7:].strip()
+    if not line or "\r" in line or "\n" in line:
+        raise ValueError("Cookie header must be one nonempty line")
+    pairs = []
+    for part in line.split(";"):
+        if not part.strip():
+            continue
+        name, separator, value = part.strip().partition("=")
+        if not separator:
+            raise ValueError("Cookie header entries must use NAME=VALUE")
+        pairs.append((name.strip(), value.strip()))
+    if not pairs:
+        raise ValueError("Cookie header has no cookies")
+    return pairs
+
+
 @dataclass(frozen=True)
 class Cookie:
     name: str
@@ -99,22 +122,33 @@ class CookieStore:
         store = cls(target)
         if file is not None:
             path = Path(file)
-            data = json.loads(path.read_text(encoding="utf-8-sig"))
-            items = data.get("cookies") if isinstance(data, dict) else data
-            if not isinstance(items, list):
-                raise ValueError("cookies file must be a JSON cookie list or storage state with a cookies list")
-            for index, item in enumerate(items, 1):
+            content = path.read_text(encoding="utf-8-sig").strip()
+            if content.startswith(("[", "{")):
+                data = json.loads(content)
+                items = data.get("cookies") if isinstance(data, dict) else data
+                if not isinstance(items, list):
+                    raise ValueError("cookies file must contain a JSON cookie list")
+                for index, item in enumerate(items, 1):
+                    try:
+                        store.put(store._parse(item))
+                    except (TypeError, ValueError) as exc:
+                        raise ValueError(f"invalid cookie #{index} in {path}: {exc}") from exc
+            else:
                 try:
-                    store.put(store._parse(item))
-                except (TypeError, ValueError) as exc:
-                    raise ValueError(f"invalid cookie #{index} in {path}: {exc}") from exc
+                    store._add_header(content)
+                except ValueError as exc:
+                    raise ValueError(f"invalid Cookie header in {path}: {exc}") from exc
         for entry in inline:
-            if "=" not in entry:
-                raise ValueError("--cookie must use NAME=VALUE")
-            name, value = entry.split("=", 1)
-            store.put(store._parse({"name": name, "value": value, "domain": store.target_host,
-                                    "path": "/", "secure": store.target_secure}))
+            try:
+                store._add_header(entry)
+            except ValueError as exc:
+                raise ValueError(f"invalid --cookie value: {exc}") from exc
         return store
+
+    def _add_header(self, raw):
+        for name, value in _header_pairs(raw):
+            self.put(self._parse({"name": name, "value": value, "domain": self.target_host,
+                                  "path": "/", "secure": self.target_secure}))
 
     def _parse(self, item):
         if not isinstance(item, dict):
@@ -125,17 +159,21 @@ class CookieStore:
         if not isinstance(value, str) or any(ord(char) < 32 or ord(char) == 127 or char == ";" for char in value):
             raise ValueError("cookie value contains an invalid character")
         raw_domain, raw_url = item.get("domain"), item.get("url")
+        explicit_host_only = item.get("hostOnly")
+        if explicit_host_only is not None and not isinstance(explicit_host_only, bool):
+            raise ValueError("cookie hostOnly must be a boolean")
         if raw_domain is None:
             parsed = urlsplit(raw_url) if isinstance(raw_url, str) else None
             if parsed is None or parsed.scheme not in {"http", "https"} or not parsed.hostname:
                 raise ValueError("cookie requires domain or HTTP(S) url")
-            domain, host_only = _host(parsed.hostname), True
+            domain = _host(parsed.hostname)
+            host_only = True if explicit_host_only is None else explicit_host_only
             default_path = _url_cookie_path(parsed.path)
         else:
             if (not isinstance(raw_domain, str) or not raw_domain or
                     raw_domain.startswith("..") or raw_domain.endswith(".")):
                 raise ValueError("cookie domain is invalid")
-            host_only = not raw_domain.startswith(".")
+            host_only = not raw_domain.startswith(".") if explicit_host_only is None else explicit_host_only
             domain = _host(raw_domain.lstrip("."))
             default_path = "/"
         if not host_only and _public_suffix(domain):
@@ -149,9 +187,12 @@ class CookieStore:
         same_site = item.get("sameSite")
         if same_site is not None:
             if not isinstance(same_site, str) or same_site.lower() not in SAME_SITE:
-                raise ValueError("cookie sameSite must be Strict, Lax, or None")
+                raise ValueError("cookie sameSite value is unsupported")
             same_site = SAME_SITE[same_site.lower()]
-        expires = item.get("expires")
+        session = item.get("session")
+        if session is not None and not isinstance(session, bool):
+            raise ValueError("cookie session must be a boolean")
+        expires = None if session else item.get("expires", item.get("expirationDate"))
         if expires is not None:
             if isinstance(expires, bool) or not isinstance(expires, (int, float)):
                 raise ValueError("cookie expires must be a Unix timestamp")

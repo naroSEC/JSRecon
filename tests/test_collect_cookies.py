@@ -95,14 +95,45 @@ def test_cli_cookie_applies_to_first_http_request_without_browser_and_is_not_sav
     assert all(b"abc=123" not in path.read_bytes() for path in output.rglob("*") if path.is_file())
 
 
+def test_cli_accepts_entire_burp_cookie_header_once(tmp_path):
+    with serve(default_site) as (base, requests):
+        output, _ = run_collect(
+            tmp_path, base + "/", "--cookie", "Cookie: session=abc=123; locale=ko-KR"
+        )
+
+    first = requests[0]["cookie"]
+    assert "session=abc=123" in first
+    assert "locale=ko-KR" in first
+    assert json.loads((output / "metadata/summary.json").read_text(encoding="utf-8"))["collected_urls"] == 1
+
+
+@pytest.mark.parametrize("content", [
+    "Cookie: session=abc=123; locale=ko-KR\n",
+    "session=abc=123; locale=ko-KR\n",
+])
+def test_cookie_text_file_accepts_entire_header(tmp_path, content):
+    cookie_file = tmp_path / "burp-cookie.txt"
+    cookie_file.write_text(content, encoding="utf-8")
+    with serve(default_site) as (base, requests):
+        output, _ = run_collect(tmp_path, base + "/", "--cookies-file", str(cookie_file))
+
+    first = requests[0]["cookie"]
+    assert "session=abc=123" in first
+    assert "locale=ko-KR" in first
+    assert json.loads((output / "metadata/summary.json").read_text(encoding="utf-8"))["collected_urls"] == 1
+
+
 def test_cli_cookie_is_present_on_first_browser_visit(tmp_path):
     with serve(default_site) as (base, requests):
-        run_collect(tmp_path, base + "/", "--cookie", "session=abc=123", browser=True)
+        run_collect(tmp_path, base + "/", "--cookie",
+                    "Cookie: session=abc=123; locale=ko-KR", browser=True)
 
     chromium_requests = [item for item in requests if "Mozilla/" in item["user_agent"]]
-    assert any(item["path"] == "/" and item["cookie"] == "session=abc=123"
+    assert any(item["path"] == "/" and
+               "session=abc=123" in item["cookie"] and "locale=ko-KR" in item["cookie"]
                for item in chromium_requests)
-    assert any(item["path"] == "/protected.js" and item["cookie"] == "session=abc=123"
+    assert any(item["path"] == "/protected.js" and
+               "session=abc=123" in item["cookie"] and "locale=ko-KR" in item["cookie"]
                for item in chromium_requests)
 
 
